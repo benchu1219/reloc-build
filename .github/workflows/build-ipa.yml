@@ -59,24 +59,28 @@ jobs:
           fi
 
       - name: Build Release for device (no signing)
+        # 仓库无 shared scheme，Xcode 16 不允许 -target 搭配 -derivedDataPath，
+        # 故用 SYMROOT/OBJROOT/CONFIGURATION_BUILD_DIR 显式指定产物目录。
         run: |
+          set -o pipefail
           xcodebuild build \
             -project Reloc.xcodeproj \
             -target Reloc \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build/DerivedData \
+            SYMROOT="$PWD/build/Symroot" \
+            OBJROOT="$PWD/build/Objroot" \
+            CONFIGURATION_BUILD_DIR="$PWD/build/Products" \
             CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            | tee build.log
-        # 不用 xcbuild 的漂亮输出，避免 Actions 日志过载
+            CODE_SIGNING_REQUIRED=NO
         env:
           NSUnbufferedIO: 'YES'
 
       - name: Package unsigned IPA
         run: |
-          APP="build/DerivedData/Build/Products/Release-iphoneos/Reloc.app"
-          test -d "$APP" || { echo "Reloc.app not found"; exit 1; }
+          APP="$(find build -type d -name Reloc.app | head -1)"
+          if [ -z "$APP" ]; then echo "Reloc.app not found under build/"; find build -maxdepth 4 | head -40; exit 1; fi
+          echo "Found app: $APP"
           rm -rf build/Payload && mkdir -p build/Payload
           ditto "$APP" build/Payload/Reloc.app
           (cd build && zip -qr Reloc.ipa Payload)

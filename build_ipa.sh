@@ -28,17 +28,21 @@ else
 fi
 
 echo "==> 编译 Release (iphoneos, 不签名)"
+# 仓库无 shared scheme，Xcode 16 不允许 -target 搭配 -derivedDataPath，
+# 故显式指定产物目录。
 xcodebuild build \
   -project Reloc.xcodeproj \
   -target Reloc \
   -configuration Release \
   -sdk iphoneos \
-  -derivedDataPath build/DerivedData \
+  SYMROOT="$PWD/build/Symroot" \
+  OBJROOT="$PWD/build/Objroot" \
+  CONFIGURATION_BUILD_DIR="$PWD/build/Products" \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO
 
-APP="build/DerivedData/Build/Products/Release-iphoneos/Reloc.app"
-[[ -d "$APP" ]] || { echo "错误：未生成 Reloc.app"; exit 1; }
+APP="$(find build -type d -name Reloc.app | head -1)"
+[[ -n "$APP" && -d "$APP" ]] || { echo "错误：未生成 Reloc.app"; exit 1; }
 
 echo "==> 打包 IPA"
 rm -rf build/Payload && mkdir -p build/Payload
