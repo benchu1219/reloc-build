@@ -1,0 +1,94 @@
+name: Build Reloc unsigned IPA
+
+# 在 GitHub 提供的 macOS runner 上编译，产出可直接自签安装的未签名 IPA。
+# 操作：fork 本仓库 -> Actions -> Build Reloc unsigned IPA -> Run workflow -> 下载 Artifact。
+
+on:
+  workflow_dispatch:
+    inputs:
+      regenerate_project:
+        description: '用 XcodeGen 从 project.yml 重新生成工程（一般不需要）'
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - 'Reloc/**'
+      - 'Reloc.xcodeproj/**'
+      - 'project.yml'
+      - '.github/workflows/build-ipa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun --show-sdk-version --sdk iphoneos
+
+      - name: Regenerate Xcode project (optional)
+        if: ${{ inputs.regenerate_project }}
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      # MFi-v3 凭据不在仓库内（.gitignore 排除）。
+      # 如需注入：把 certificate.p7b / identity.pk8 分别做 base64 编码，
+      # 存为仓库 Secrets：MFI_CERT_B64 / MFI_KEY_B64。
+      - name: Inject MFi-v3 credentials (optional)
+        env:
+          MFI_CERT_B64: ${{ secrets.MFI_CERT_B64 }}
+          MFI_KEY_B64: ${{ secrets.MFI_KEY_B64 }}
+        run: |
+          mkdir -p Reloc/Resources/MFi
+          if [ -n "$MFI_CERT_B64" ] && [ -n "$MFI_KEY_B64" ]; then
+            echo "$MFI_CERT_B64" | base64 -D -o Reloc/Resources/MFi/certificate.p7b
+            echo "$MFI_KEY_B64" | base64 -D -o Reloc/Resources/MFi/identity.pk8
+            echo "MFi credentials injected."
+          else
+            echo "::warning::No MFi credentials supplied - the IPA will build, but iAP2/MFi-v3 auth will not work."
+          fi
+
+      - name: Build Release for device (no signing)
+        run: |
+          xcodebuild build \
+            -project Reloc.xcodeproj \
+            -target Reloc \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            | tee build.log
+        # 不用 xcbuild 的漂亮输出，避免 Actions 日志过载
+        env:
+          NSUnbufferedIO: 'YES'
+
+      - name: Package unsigned IPA
+        run: |
+          APP="build/DerivedData/Build/Products/Release-iphoneos/Reloc.app"
+          test -d "$APP" || { echo "Reloc.app not found"; exit 1; }
+          rm -rf build/Payload && mkdir -p build/Payload
+          ditto "$APP" build/Payload/Reloc.app
+          (cd build && zip -qr Reloc.ipa Payload)
+          echo "=== IPA content (top level) ==="
+          unzip -l build/Reloc.ipa | head -20
+          echo "=== size ==="
+          ls -lh build/Reloc.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reloc-unsigned-ipa
+          path: build/Reloc.ipa
+          if-no-files-found: error
+          retention-days: 30
